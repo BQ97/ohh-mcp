@@ -4,14 +4,32 @@
   "description": "Laravel Database MCP Server - Read-only database access for AI agents",
   "tools": [
     {
+      "name": "db_schema_projects",
+      "description": "List the database connections (projects) this server can query. Always call this tool first, then use one of the returned identifiers as the 'project' parameter. Never guess project identifiers. Credentials are never returned.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "description": "Optional filter. Every whitespace/comma separated term must appear in the project name, description or database name."
+          },
+          "check_connection": {
+            "type": "boolean",
+            "description": "Whether to test each connection. Defaults to false to keep the listing fast.",
+            "default": false
+          }
+        }
+      }
+    },
+    {
       "name": "db_schema_tables",
-      "description": "Get all tables in the database with their comments. IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository. Never hardcode or guess project identifiers.",
+      "description": "Get all tables in the database with their comments. IMPORTANT: Call db_schema_projects first to list the available project identifiers. Never hardcode or guess project identifiers.",
       "input_schema": {
         "type": "object",
         "properties": {
           "project": {
             "type": "string",
-            "description": "Project identifier (housekeep, nyw, or esign). REQUIRED: Must be provided."
+            "description": "Project identifier returned by db_schema_projects. REQUIRED: Must be provided."
           }
         },
         "required": ["project"]
@@ -19,13 +37,13 @@
     },
     {
       "name": "db_schema_table_detail",
-      "description": "Get detailed schema information for a specific table including columns, indexes, and foreign keys. IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.",
+      "description": "Get detailed schema information for a specific table including columns, indexes, and foreign keys. IMPORTANT: Call db_schema_projects first to list the available project identifiers.",
       "input_schema": {
         "type": "object",
         "properties": {
           "project": {
             "type": "string",
-            "description": "Project identifier (housekeep, nyw, or esign). REQUIRED: Must be provided."
+            "description": "Project identifier returned by db_schema_projects. REQUIRED: Must be provided."
           },
           "table": {
             "type": "string",
@@ -37,13 +55,13 @@
     },
     {
       "name": "db_select_query",
-      "description": "Execute a structured SELECT query on a database table (read-only, no raw SQL allowed). IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.",
+      "description": "Execute a structured SELECT query on a database table (read-only, no raw SQL allowed). IMPORTANT: Call db_schema_projects first to list the available project identifiers.",
       "input_schema": {
         "type": "object",
         "properties": {
           "project": {
             "type": "string",
-            "description": "Project identifier (housekeep, nyw, or esign). REQUIRED: Must be provided."
+            "description": "Project identifier returned by db_schema_projects. REQUIRED: Must be provided."
           },
           "table": {
             "type": "string",

@@ -28,7 +28,7 @@ class DbSelectQuery extends Tool
         Required: project (string), table (string)
         Optional: select (array of strings, default ["*"]), where (array of conditions), order_by (array), limit (integer, max 100, default 20), offset (integer, default 0)
 
-        IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.
+        IMPORTANT: Call the db_schema_projects tool first to list the available project identifiers.
         Never hardcode or guess project identifiers.
 
         Example: {"project": "demo_project", "table": "users", "select": ["id", "name"], "where": [["status", "=", "active"]], "limit": 10}
@@ -41,7 +41,7 @@ class DbSelectQuery extends Tool
     {
         return [
             'project' => $schema->string()
-                ->description('Project identifier configured in config/mcp_projects.php. REQUIRED: Must be provided.')
+                ->description('Project identifier returned by the db_schema_projects tool. REQUIRED: Must be provided.')
                 ->required(),
             'table' => $schema->string()
                 ->description('The name of the table to query')

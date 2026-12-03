@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mcp\DatabaseServer;
+use App\Mcp\Tools\DbSchemaProjects;
 use App\Mcp\Tools\DbSchemaTableDetail;
 use App\Mcp\Tools\DbSchemaTables;
 use App\Mcp\Tools\DbSelectQuery;
@@ -20,11 +21,13 @@ class McpDatabaseServerTest extends TestCase
     public function test_database_tools_are_registered_with_snake_case_names(): void
     {
         DatabaseServer::tools()->assertRegistered([
+            DbSchemaProjects::class,
             DbSchemaTables::class,
             DbSchemaTableDetail::class,
             DbSelectQuery::class,
         ]);
 
+        $this->assertSame('db_schema_projects', (new DbSchemaProjects)->name());
         $this->assertSame('db_schema_tables', (new DbSchemaTables)->name());
         $this->assertSame('db_schema_table_detail', (new DbSchemaTableDetail)->name());
         $this->assertSame('db_select_query', (new DbSelectQuery)->name());
@@ -37,6 +40,71 @@ class McpDatabaseServerTest extends TestCase
         $this->assertArrayHasKey('where', $schema['properties']);
         $this->assertArrayHasKey('order_by', $schema['properties']);
         $this->assertSame(['*'], $schema['properties']['select']['default']);
+    }
+
+    public function test_schema_projects_tool_has_no_required_parameters(): void
+    {
+        $schema = (new DbSchemaProjects)->toArray()['inputSchema'];
+
+        $this->assertArrayHasKey('keyword', $schema['properties']);
+        $this->assertArrayHasKey('check_connection', $schema['properties']);
+        $this->assertFalse($schema['properties']['check_connection']['default']);
+        $this->assertArrayNotHasKey('required', $schema);
+    }
+
+    public function test_schema_projects_lists_connections_without_credentials(): void
+    {
+        config(['mcp_projects.described_project' => [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+            'description' => 'Demo project',
+            'username' => 'mcp_reader',
+            'password' => 'super-secret',
+        ]]);
+
+        DatabaseServer::tool(DbSchemaProjects::class, ['keyword' => 'described'])
+            ->assertSee('described_project')
+            ->assertSee('Demo project')
+            ->assertSee('"driver":"sqlite"')
+            ->assertDontSee('super-secret')
+            ->assertDontSee('mcp_reader');
+    }
+
+    public function test_schema_projects_filters_by_keyword(): void
+    {
+        config(['mcp_projects.described_project' => [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+            'description' => 'Demo project',
+        ]]);
+
+        DatabaseServer::tool(DbSchemaProjects::class, ['keyword' => 'no-such-project'])
+            ->assertSee('"count":0');
+    }
+
+    public function test_schema_projects_can_report_connection_status(): void
+    {
+        $database = tempnam(sys_get_temp_dir(), 'mcp-probe-');
+
+        config(['mcp_projects.described_project' => [
+            'driver' => 'sqlite',
+            'database' => $database,
+            'prefix' => '',
+            'foreign_key_constraints' => false,
+        ]]);
+
+        try {
+            DatabaseServer::tool(DbSchemaProjects::class, [
+                'keyword' => 'described',
+                'check_connection' => true,
+            ])
+                ->assertSee('"status":"ok"');
+        } finally {
+            DB::purge('mcp_runtime');
+            @unlink($database);
+        }
     }
 
     public function test_unknown_project_returns_json_error(): void

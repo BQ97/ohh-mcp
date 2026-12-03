@@ -25,7 +25,7 @@ class DbSchemaTableDetail extends Tool
     protected string $description = <<<'MARKDOWN'
         Get detailed schema information for a specific table including columns, indexes, and foreign keys.
 
-        IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.
+        IMPORTANT: Call the db_schema_projects tool first to list the available project identifiers.
         Never hardcode or guess project identifiers.
 
         Example: {"project": "demo_project", "table": "users"}
@@ -38,7 +38,7 @@ class DbSchemaTableDetail extends Tool
     {
         return [
             'project' => $schema->string()
-                ->description('Project identifier configured in config/mcp_projects.php. REQUIRED: Must be provided.')
+                ->description('Project identifier returned by the db_schema_projects tool. REQUIRED: Must be provided.')
                 ->required(),
             'table' => $schema->string()
                 ->description('The name of the table to get details for')

@@ -2,6 +2,7 @@
 
 namespace App\Mcp;
 
+use App\Mcp\Tools\DbSchemaProjects;
 use App\Mcp\Tools\DbSchemaTableDetail;
 use App\Mcp\Tools\DbSchemaTables;
 use App\Mcp\Tools\DbSelectQuery;
@@ -21,7 +22,7 @@ class DatabaseServer extends Server
     /**
      * Server 版本
      */
-    protected string $version = '2.0.0';
+    protected string $version = '2.1.0';
 
     /**
      * Server 说明
@@ -31,14 +32,15 @@ class DatabaseServer extends Server
         
         ## Project-Aware Architecture
         
-        This server supports multiple projects/databases without restarting. Each tool call requires a `project` parameter
-        that dynamically resolves to the appropriate database connection.
+        This server supports multiple projects/databases without restarting. Each data tool call requires a `project`
+        parameter that dynamically resolves to the appropriate database connection.
         
         ### How to Use
         
-        1. **Always read `.ai/project.json`** to get the current project identifier
-        2. **Pass `project` parameter** in every tool call
-        3. **Never hardcode** project identifiers
+        1. **Always call `db_schema_projects` first** to list the available connections
+        2. **Pick the project** whose name/description/database matches the user's request
+        3. **Pass `project` parameter** in every db_schema_* / db_select_query call
+        4. **Never hardcode or guess** project identifiers
         
         Example:
         ```json
@@ -52,15 +54,20 @@ class DatabaseServer extends Server
         
         ## Available Tools
         
-        ### 1. db_schema_tables
+        ### 1. db_schema_projects
+        List configured database connections that this server can query (no credentials returned).
+        - Optional: `keyword` to match project name/description/database name
+        - Optional: `check_connection` to report connection status
+        
+        ### 2. db_schema_tables
         List all database tables with their comments.
         - Required: `project`
         
-        ### 2. db_schema_table_detail
+        ### 3. db_schema_table_detail
         Get detailed schema information for a specific table (columns, indexes, foreign keys).
         - Required: `project`, `table`
         
-        ### 3. db_select_query
+        ### 4. db_select_query
         Execute structured SELECT queries (read-only, no raw SQL).
         - Required: `project`, `table`
         - Optional: `select`, `where`, `order_by`, `limit`, `offset`
@@ -86,6 +93,7 @@ class DatabaseServer extends Server
      * @var array<int, class-string<Tool>>
      */
     protected array $tools = [
+        DbSchemaProjects::class,
         DbSchemaTables::class,
         DbSchemaTableDetail::class,
         DbSelectQuery::class,

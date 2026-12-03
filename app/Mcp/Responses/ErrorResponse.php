@@ -20,7 +20,7 @@ class ErrorResponse
             'error' => 'Project Not Found',
             'message' => "The project '{$project}' does not exist.",
             'available_projects' => $availableProjects,
-            'hint' => 'Make sure the project identifier is correct and is configured in config/mcp_projects.php',
+            'hint' => 'Call the db_schema_projects tool to list the available projects, then use one of the returned project identifiers.',
         ]);
     }
 
@@ -33,6 +33,7 @@ class ErrorResponse
             'error' => 'Missing Required Parameter',
             'message' => "The 'project' parameter is required.",
             'available_projects' => $availableProjects,
+            'hint' => 'Call the db_schema_projects tool to list the available projects, then pass one of them as the project parameter.',
             'example' => [
                 'project' => ! empty($availableProjects) ? $availableProjects[0] : 'project_name',
             ],
@@ -106,7 +107,7 @@ class ErrorResponse
             'message' => "Failed to connect to the database for project '{$project}'.",
             'project' => $project,
             'details' => $reason,
-            'hint' => 'Check the database configuration in config/mcp_projects.php and ensure the database server is running.',
+            'hint' => 'Run db_schema_projects with check_connection=true to inspect the connection, and verify the database configuration in config/mcp_projects.php.',
         ]);
     }
 

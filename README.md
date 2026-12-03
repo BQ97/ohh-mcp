@@ -68,6 +68,8 @@ php artisan key:generate
 ```php
 return [
     'demo_project' => [
+        // Optional metadata used by db_schema_projects to help pick a connection
+        'description' => 'Local demo database',
         'driver' => 'sqlite',
         'database' => database_path('database.sqlite'),
         'prefix' => '',
@@ -75,6 +77,7 @@ return [
     ],
     
     'production_project' => [
+        'description' => 'Production MySQL database (read-only user)',
         'driver' => 'mysql',
         'host' => '127.0.0.1',
         'port' => 3306,
@@ -87,23 +90,31 @@ return [
 ];
 ```
 
-2. **Set the active project** in `.ai/project.json`:
-
-```json
-{
-  "mcp_project": "demo_project"
-}
-```
-
-3. **Start the MCP server**:
+2. **Start the MCP server** (no per-repository config file required):
 
 ```bash
 php artisan mcp:serve
 ```
 
+3. **Let the AI discover the available connections**: call `db_schema_projects` first, then pass the chosen
+`project` identifier to the other tools.
+
 ## 📚 Available Tools
 
-### 1. `db_schema_tables`
+### 1. `db_schema_projects`
+List the configured database connections this server can query (credentials are never returned).
+
+```json
+{
+  "keyword": "house",
+  "check_connection": false
+}
+```
+
+- `keyword` (optional) matches project name, description or database name
+- `check_connection` (optional) tests each connection and reports `status: ok|failed`
+
+### 2. `db_schema_tables`
 List all database tables with their comments.
 
 ```json
@@ -112,7 +123,7 @@ List all database tables with their comments.
 }
 ```
 
-### 2. `db_schema_table_detail`
+### 3. `db_schema_table_detail`
 Get detailed schema information for a specific table.
 
 ```json
@@ -122,7 +133,7 @@ Get detailed schema information for a specific table.
 }
 ```
 
-### 3. `db_select_query`
+### 4. `db_select_query`
 Execute structured SELECT queries.
 
 ```json
@@ -149,7 +160,7 @@ Execute structured SELECT queries.
 ### Multi-Project Development
 ```bash
 # Switch between projects without restart
-# Just update .ai/project.json
+# Just ask the AI to call db_schema_projects and pick another connection
 ```
 
 ### Multi-Tenant SaaS
@@ -204,7 +215,6 @@ Add to your MCP settings:
 ## 📖 Documentation
 
 - [Upgrade Guide](UPGRADE_GUIDE.md) - Migration from v1.0.0 to v2.0.0
-- [AI Context Configuration](.ai/README.md) - How AI assistants should use this server
 - [Laravel MCP Documentation](https://laravel.com/docs/mcp) - Official Laravel MCP docs
 
 ## 🛠️ Development
@@ -224,11 +234,14 @@ php artisan test
 
 ## 🔄 Version History
 
-### v2.0.0 (Current)
+### v2.1.0 (Current)
+- ✨ `db_schema_projects` tool for connection discovery
+- ♻️ Project selection no longer relies on `.ai/project.json`
+
+### v2.0.0
 - ✨ Project-aware architecture
 - ✨ Dynamic database switching
 - ✨ Runtime connection resolution
-- ✨ AI context configuration
 
 ### v1.0.0
 - 🎉 Initial release
