@@ -5,13 +5,18 @@ namespace App\Mcp\Tools;
 use App\Mcp\Database\DbConnectionResolver;
 use App\Mcp\Guards\QueryGuard;
 use App\Mcp\Responses\ErrorResponse;
+use App\Mcp\Responses\JsonResponse;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[Name('db_schema_table_detail')]
+#[IsReadOnly]
 class DbSchemaTableDetail extends Tool
 {
     /**
@@ -19,11 +24,11 @@ class DbSchemaTableDetail extends Tool
      */
     protected string $description = <<<'MARKDOWN'
         Get detailed schema information for a specific table including columns, indexes, and foreign keys.
-        
+
         IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.
         Never hardcode or guess project identifiers.
-        
-        Example: {"project": "housekeep", "table": "users"}
+
+        Example: {"project": "demo_project", "table": "users"}
     MARKDOWN;
 
     /**
@@ -33,7 +38,7 @@ class DbSchemaTableDetail extends Tool
     {
         return [
             'project' => $schema->string()
-                ->description('Project identifier (housekeep, nyw, or esign). REQUIRED: Must be provided.')
+                ->description('Project identifier configured in config/mcp_projects.php. REQUIRED: Must be provided.')
                 ->required(),
             'table' => $schema->string()
                 ->description('The name of the table to get details for')
@@ -48,11 +53,12 @@ class DbSchemaTableDetail extends Tool
     {
         try {
             // 解析项目并获取数据库连接
-            $project = $request->string('project', '');
+            $project = $request->string('project')->toString();
 
             // 如果 project 为空，返回友好的错误信息
             if (empty($project)) {
                 $availableProjects = DbConnectionResolver::getAvailableProjects();
+
                 return ErrorResponse::missingProject($availableProjects);
             }
 
@@ -67,26 +73,29 @@ class DbSchemaTableDetail extends Tool
 
             if (str_contains($e->getMessage(), 'project_not_found')) {
                 $projectName = str_replace('project_not_found:', '', $e->getMessage());
+
                 return ErrorResponse::projectNotFound($projectName, $availableProjects);
             }
 
             return ErrorResponse::generic($e->getMessage(), 'Error');
         } catch (\Exception $e) {
             $availableProjects = DbConnectionResolver::getAvailableProjects();
-            return ErrorResponse::connectionFailed($request->string('project', 'unknown'), $e->getMessage());
+
+            return ErrorResponse::connectionFailed($request->string('project', 'unknown')->toString(), $e->getMessage());
         }
 
-        $tableName = $request->string('table', '');
+        $tableName = $request->string('table')->toString();
 
         try {
             // 验证表是否存在
             $validationError = QueryGuard::validate(['table' => $tableName], $connectionName);
             if ($validationError) {
                 // 检查是否是表不存在的错误
-                if ($validationError['type'] === 'table_not_found') {
+                if (($validationError['type'] ?? null) === 'table_not_found') {
                     return ErrorResponse::tableNotFound($tableName, $project);
                 }
-                return Response::json($validationError);
+
+                return JsonResponse::make($validationError);
             }
 
             $connection = DB::connection($connectionName);
@@ -100,10 +109,10 @@ class DbSchemaTableDetail extends Tool
                 'foreign_keys' => $this->getForeignKeys($connectionName, $tableName, $driver),
             ];
 
-            return Response::json($result);
+            return JsonResponse::make($result);
         } catch (\Exception $e) {
             return ErrorResponse::generic(
-                "Failed to retrieve table details for '{$tableName}': " . $e->getMessage(),
+                "Failed to retrieve table details for '{$tableName}': ".$e->getMessage(),
                 'Database Error'
             );
         }
@@ -120,7 +129,7 @@ class DbSchemaTableDetail extends Tool
             $database = DB::connection($connectionName)->getDatabaseName();
 
             $results = DB::connection($connectionName)->select(
-                "SELECT 
+                'SELECT 
                     COLUMN_NAME as name,
                     COLUMN_TYPE as type,
                     IS_NULLABLE as nullable,
@@ -131,7 +140,7 @@ class DbSchemaTableDetail extends Tool
                 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = ?
                 AND TABLE_NAME = ?
-                ORDER BY ORDINAL_POSITION",
+                ORDER BY ORDINAL_POSITION',
                 [$database, $tableName]
             );
 
@@ -223,14 +232,14 @@ class DbSchemaTableDetail extends Tool
                 foreach ($indexGroups as $indexName => $indexColumns) {
                     $indexes[] = [
                         'name' => $indexName,
-                        'columns' => array_map(fn($col) => $col->Column_name, $indexColumns),
+                        'columns' => array_map(fn ($col) => $col->Column_name, $indexColumns),
                         'unique' => $indexColumns[0]->Non_unique == 0,
                         'type' => $indexColumns[0]->Index_type,
                     ];
                 }
             } elseif ($driver === 'pgsql') {
                 $results = DB::connection($connectionName)->select(
-                    "SELECT
+                    'SELECT
                         i.relname as index_name,
                         a.attname as column_name,
                         ix.indisunique as is_unique
@@ -239,7 +248,7 @@ class DbSchemaTableDetail extends Tool
                     JOIN pg_class i ON i.oid = ix.indexrelid
                     JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
                     WHERE t.relname = ?
-                    ORDER BY i.relname, a.attnum",
+                    ORDER BY i.relname, a.attnum',
                     [$tableName]
                 );
 
@@ -251,7 +260,7 @@ class DbSchemaTableDetail extends Tool
                 foreach ($indexGroups as $indexName => $indexColumns) {
                     $indexes[] = [
                         'name' => $indexName,
-                        'columns' => array_map(fn($col) => $col->column_name, $indexColumns),
+                        'columns' => array_map(fn ($col) => $col->column_name, $indexColumns),
                         'unique' => (bool) $indexColumns[0]->is_unique,
                         'type' => 'BTREE',
                     ];
@@ -261,7 +270,7 @@ class DbSchemaTableDetail extends Tool
 
                 foreach ($results as $index) {
                     $indexInfo = DB::connection($connectionName)->select("PRAGMA index_info({$index->name})");
-                    $columns = array_map(fn($col) => $col->name, $indexInfo);
+                    $columns = array_map(fn ($col) => $col->name, $indexInfo);
 
                     $indexes[] = [
                         'name' => $index->name,
@@ -290,7 +299,7 @@ class DbSchemaTableDetail extends Tool
                 $database = DB::connection($connectionName)->getDatabaseName();
 
                 $results = DB::connection($connectionName)->select(
-                    "SELECT
+                    'SELECT
                         CONSTRAINT_NAME as name,
                         COLUMN_NAME as column,
                         REFERENCED_TABLE_NAME as referenced_table,
@@ -298,7 +307,7 @@ class DbSchemaTableDetail extends Tool
                     FROM information_schema.KEY_COLUMN_USAGE
                     WHERE TABLE_SCHEMA = ?
                     AND TABLE_NAME = ?
-                    AND REFERENCED_TABLE_NAME IS NOT NULL",
+                    AND REFERENCED_TABLE_NAME IS NOT NULL',
                     [$database, $tableName]
                 );
 

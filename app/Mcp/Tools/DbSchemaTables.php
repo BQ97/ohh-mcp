@@ -4,12 +4,17 @@ namespace App\Mcp\Tools;
 
 use App\Mcp\Database\DbConnectionResolver;
 use App\Mcp\Responses\ErrorResponse;
+use App\Mcp\Responses\JsonResponse;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[Name('db_schema_tables')]
+#[IsReadOnly]
 class DbSchemaTables extends Tool
 {
     /**
@@ -17,11 +22,11 @@ class DbSchemaTables extends Tool
      */
     protected string $description = <<<'MARKDOWN'
         Get all tables in the database with their comments.
-        
+
         IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.
         Never hardcode or guess project identifiers.
-        
-        Example: {"project": "housekeep"}
+
+        Example: {"project": "demo_project"}
     MARKDOWN;
 
     /**
@@ -31,7 +36,7 @@ class DbSchemaTables extends Tool
     {
         return [
             'project' => $schema->string()
-                ->description('Project identifier (housekeep, nyw, or esign). REQUIRED: Must be provided.')
+                ->description('Project identifier configured in config/mcp_projects.php. REQUIRED: Must be provided.')
                 ->required(),
         ];
     }
@@ -43,33 +48,36 @@ class DbSchemaTables extends Tool
     {
         try {
             // 解析项目并获取数据库连接
-            $project = $request->string('project', '');
-            
+            $project = $request->string('project')->toString();
+
             // 如果 project 为空，返回友好的错误信息
             if (empty($project)) {
                 $availableProjects = DbConnectionResolver::getAvailableProjects();
+
                 return ErrorResponse::missingProject($availableProjects);
             }
-            
+
             $connectionName = DbConnectionResolver::resolve($project);
-            
+
         } catch (\InvalidArgumentException $e) {
             // 处理项目不存在的错误
             $availableProjects = DbConnectionResolver::getAvailableProjects();
-            
+
             if (str_contains($e->getMessage(), 'project_missing')) {
                 return ErrorResponse::missingProject($availableProjects);
             }
-            
+
             if (str_contains($e->getMessage(), 'project_not_found')) {
                 $projectName = str_replace('project_not_found:', '', $e->getMessage());
+
                 return ErrorResponse::projectNotFound($projectName, $availableProjects);
             }
-            
+
             return ErrorResponse::generic($e->getMessage(), 'Error');
         } catch (\Exception $e) {
             $availableProjects = DbConnectionResolver::getAvailableProjects();
-            return ErrorResponse::connectionFailed($request->string('project', 'unknown'), $e->getMessage());
+
+            return ErrorResponse::connectionFailed($request->string('project', 'unknown')->toString(), $e->getMessage());
         }
 
         try {
@@ -99,10 +107,10 @@ class DbSchemaTables extends Tool
                 'count' => count($tables),
             ];
 
-            return Response::json($result);
+            return JsonResponse::make($result);
         } catch (\Exception $e) {
             return ErrorResponse::generic(
-                "Failed to retrieve tables for project '{$project}': " . $e->getMessage(),
+                "Failed to retrieve tables for project '{$project}': ".$e->getMessage(),
                 'Database Error'
             );
         }
@@ -115,40 +123,36 @@ class DbSchemaTables extends Tool
     {
         $tables = [];
 
-        try {
-            if ($driver === 'mysql') {
-                $results = DB::connection($connectionName)->select('SHOW TABLES');
-                $key = 'Tables_in_' . $databaseName;
-                foreach ($results as $result) {
-                    $tables[] = $result->$key;
-                }
-            } elseif ($driver === 'pgsql') {
-                $results = DB::connection($connectionName)->select(
-                    "SELECT tablename FROM pg_catalog.pg_tables 
-                     WHERE schemaname = 'public'"
-                );
-                foreach ($results as $result) {
-                    $tables[] = $result->tablename;
-                }
-            } elseif ($driver === 'sqlite') {
-                $results = DB::connection($connectionName)->select(
-                    "SELECT name FROM sqlite_master 
-                     WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-                );
-                foreach ($results as $result) {
-                    $tables[] = $result->name;
-                }
-            } elseif ($driver === 'sqlsrv') {
-                $results = DB::connection($connectionName)->select(
-                    "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES 
-                     WHERE TABLE_TYPE = 'BASE TABLE'"
-                );
-                foreach ($results as $result) {
-                    $tables[] = $result->TABLE_NAME;
-                }
+        if ($driver === 'mysql') {
+            $results = DB::connection($connectionName)->select('SHOW TABLES');
+            $key = 'Tables_in_'.$databaseName;
+            foreach ($results as $result) {
+                $tables[] = $result->$key;
             }
-        } catch (\Exception $e) {
-            // 如果查询失败，返回空数组
+        } elseif ($driver === 'pgsql') {
+            $results = DB::connection($connectionName)->select(
+                "SELECT tablename FROM pg_catalog.pg_tables 
+                 WHERE schemaname = 'public'"
+            );
+            foreach ($results as $result) {
+                $tables[] = $result->tablename;
+            }
+        } elseif ($driver === 'sqlite') {
+            $results = DB::connection($connectionName)->select(
+                "SELECT name FROM sqlite_master 
+                 WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            );
+            foreach ($results as $result) {
+                $tables[] = $result->name;
+            }
+        } elseif ($driver === 'sqlsrv') {
+            $results = DB::connection($connectionName)->select(
+                "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES 
+                 WHERE TABLE_TYPE = 'BASE TABLE'"
+            );
+            foreach ($results as $result) {
+                $tables[] = $result->TABLE_NAME;
+            }
         }
 
         return $tables;
@@ -164,10 +168,10 @@ class DbSchemaTables extends Tool
                 $database = DB::connection($connectionName)->getDatabaseName();
 
                 $result = DB::connection($connectionName)->selectOne(
-                    "SELECT TABLE_COMMENT 
+                    'SELECT TABLE_COMMENT 
                      FROM information_schema.TABLES 
                      WHERE TABLE_SCHEMA = ? 
-                     AND TABLE_NAME = ?",
+                     AND TABLE_NAME = ?',
                     [$database, $tableName]
                 );
 
@@ -176,7 +180,7 @@ class DbSchemaTables extends Tool
 
             if ($driver === 'pgsql') {
                 $result = DB::connection($connectionName)->selectOne(
-                                        "SELECT pgd.description AS comment
+                    "SELECT pgd.description AS comment
                                          FROM pg_catalog.pg_class pgc
                                          JOIN pg_catalog.pg_namespace pgn ON pgn.oid = pgc.relnamespace
                                          LEFT JOIN pg_catalog.pg_description pgd
@@ -199,4 +203,3 @@ class DbSchemaTables extends Tool
         }
     }
 }
-

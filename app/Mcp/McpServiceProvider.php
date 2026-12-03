@@ -20,13 +20,9 @@ class McpServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // 注册 MCP Server
-        // 使用 local() 方法注册本地 stdio 服务器（命令行模式）
-        // Mcp::local('database', DatabaseServer::class);
-        
-        // 使用 web() 方法注册 HTTP 服务器（HTTP/SSE 模式）
-        // 注意：web() 方法需要在 routes/ai.php 中注册，这里注释掉避免重复
-        // Mcp::web('/mcp/database', DatabaseServer::class);
+        // stdio 模式：php artisan mcp:start database
+        Mcp::local('database', DatabaseServer::class);
+
+        // HTTP/SSE 模式在 routes/ai.php 中通过 Mcp::web() 注册
     }
 }
-

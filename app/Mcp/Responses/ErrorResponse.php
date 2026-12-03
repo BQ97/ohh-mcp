@@ -6,7 +6,7 @@ use Laravel\Mcp\Response;
 
 /**
  * MCP 错误响应处理类
- * 
+ *
  * 将各种异常统一转换为友好的 JSON 错误响应
  */
 class ErrorResponse
@@ -16,7 +16,7 @@ class ErrorResponse
      */
     public static function projectNotFound(string $project, array $availableProjects): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Project Not Found',
             'message' => "The project '{$project}' does not exist.",
             'available_projects' => $availableProjects,
@@ -29,12 +29,12 @@ class ErrorResponse
      */
     public static function missingProject(array $availableProjects): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Missing Required Parameter',
             'message' => "The 'project' parameter is required.",
             'available_projects' => $availableProjects,
             'example' => [
-                'project' => !empty($availableProjects) ? $availableProjects[0] : 'project_name',
+                'project' => ! empty($availableProjects) ? $availableProjects[0] : 'project_name',
             ],
         ]);
     }
@@ -44,7 +44,7 @@ class ErrorResponse
      */
     public static function tableNotFound(string $table, string $project): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Table Not Found',
             'message' => "The table '{$table}' does not exist in project '{$project}'.",
             'table' => $table,
@@ -58,7 +58,7 @@ class ErrorResponse
      */
     public static function columnNotFound(string $column, string $table, string $project): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Column Not Found',
             'message' => "The column '{$column}' does not exist in table '{$table}' (project: '{$project}').",
             'column' => $column,
@@ -73,7 +73,7 @@ class ErrorResponse
      */
     public static function invalidOperator(string $operator): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Invalid Operator',
             'message' => "The operator '{$operator}' is not allowed.",
             'operator' => $operator,
@@ -87,7 +87,7 @@ class ErrorResponse
      */
     public static function limitExceeded(int $limit, int $maxLimit): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Limit Exceeded',
             'message' => "The limit value ({$limit}) exceeds the maximum allowed value ({$maxLimit}).",
             'provided_limit' => $limit,
@@ -101,7 +101,7 @@ class ErrorResponse
      */
     public static function connectionFailed(string $project, string $reason): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => 'Database Connection Failed',
             'message' => "Failed to connect to the database for project '{$project}'.",
             'project' => $project,
@@ -115,7 +115,7 @@ class ErrorResponse
      */
     public static function generic(string $message, string $errorType = 'Error'): Response
     {
-        return Response::json([
+        return JsonResponse::make([
             'error' => $errorType,
             'message' => $message,
         ]);
@@ -141,6 +141,7 @@ class ErrorResponse
         // 处理项目不存在的异常
         if (str_contains($message, 'Unknown MCP project')) {
             $availableProjects = array_keys(config('mcp_projects', []));
+
             return self::projectNotFound($context['project'] ?? 'unknown', $availableProjects);
         }
 

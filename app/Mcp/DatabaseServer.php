@@ -2,10 +2,14 @@
 
 namespace App\Mcp;
 
-use App\Mcp\Tools\DbSchemaTables;
 use App\Mcp\Tools\DbSchemaTableDetail;
+use App\Mcp\Tools\DbSchemaTables;
 use App\Mcp\Tools\DbSelectQuery;
+use Illuminate\Http\Request as HttpRequest;
+use Laravel\Mcp\Enums\ErrorCode;
 use Laravel\Mcp\Server;
+use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Transport\JsonRpcResponse;
 
 class DatabaseServer extends Server
 {
@@ -79,12 +83,120 @@ class DatabaseServer extends Server
     /**
      * 注册 MCP Tools
      *
-     * @var array<int, class-string<\Laravel\Mcp\Server\Tool>>
+     * @var array<int, class-string<Tool>>
      */
     protected array $tools = [
         DbSchemaTables::class,
         DbSchemaTableDetail::class,
         DbSelectQuery::class,
     ];
-}
 
+    /**
+     * 处理 JSON-RPC 消息，兼容手工调试时常见的请求体差异
+     */
+    public function handle(string $rawMessage): void
+    {
+        $message = $this->normalizePayload($rawMessage);
+
+        if ($message === null) {
+            $this->transport->send(JsonRpcResponse::error(
+                null,
+                ErrorCode::PARSE_ERROR->value,
+                'Parse error: the request body is empty.',
+                [
+                    'hint' => 'MCP HTTP 端点需要 POST + application/json 的 JSON-RPC 2.0 请求体；如果使用 Postman/Apifox，请把 Body 切换成 raw/JSON。',
+                ],
+            )->toJson());
+
+            return;
+        }
+
+        parent::handle($message);
+    }
+
+    /**
+     * 去除 gzip 压缩、UTF-8 BOM、首尾空白，并兼容 form 表单提交的字段
+     */
+    private function normalizePayload(string $rawMessage): ?string
+    {
+        if (str_starts_with($rawMessage, "\x1f\x8b")) {
+            $decoded = gzdecode($rawMessage);
+
+            if ($decoded !== false) {
+                $rawMessage = $decoded;
+            }
+        }
+
+        if (str_starts_with($rawMessage, "\u{FEFF}")) {
+            $rawMessage = substr($rawMessage, 3);
+        }
+
+        $rawMessage = trim($rawMessage);
+
+        if ($rawMessage === '') {
+            return $this->messageFromFields($this->httpFormFields());
+        }
+
+        // form-urlencoded 请求体不是 JSON，但可能携带完整的 JSON-RPC 字段
+        if (! str_starts_with($rawMessage, '{') && ! str_starts_with($rawMessage, '[')) {
+            parse_str($rawMessage, $fields);
+
+            return $this->messageFromFields($fields) ?? $rawMessage;
+        }
+
+        return $rawMessage;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function httpFormFields(): array
+    {
+        if (! app()->bound('request')) {
+            return [];
+        }
+
+        $request = app('request');
+
+        if (! $request instanceof HttpRequest || ! $request->isMethod('POST')) {
+            return [];
+        }
+
+        return $request->request->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $fields
+     */
+    private function messageFromFields(array $fields): ?string
+    {
+        $method = $fields['method'] ?? null;
+
+        if (! is_string($method) || $method === '') {
+            return null;
+        }
+
+        $jsonrpc = $fields['jsonrpc'] ?? '2.0';
+        $params = $fields['params'] ?? [];
+        $id = $fields['id'] ?? null;
+
+        if (is_string($params)) {
+            $params = json_decode($params, true) ?? [];
+        }
+
+        $message = [
+            'jsonrpc' => is_string($jsonrpc) && $jsonrpc !== '' ? $jsonrpc : '2.0',
+            'method' => $method,
+        ];
+
+        if (is_int($id) || (is_string($id) && $id !== '')) {
+            $message['id'] = $id;
+        }
+
+        if (is_array($params) && $params !== []) {
+            $message['params'] = $params;
+        }
+
+        return json_encode($message, JSON_UNESCAPED_UNICODE) ?: null;
+    }
+}

@@ -5,12 +5,18 @@ namespace App\Mcp\Tools;
 use App\Mcp\Database\DbConnectionResolver;
 use App\Mcp\Guards\QueryGuard;
 use App\Mcp\Responses\ErrorResponse;
+use App\Mcp\Responses\JsonResponse;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[Name('db_select_query')]
+#[IsReadOnly]
 class DbSelectQuery extends Tool
 {
     /**
@@ -18,14 +24,14 @@ class DbSelectQuery extends Tool
      */
     protected string $description = <<<'MARKDOWN'
         Execute a structured SELECT query on a database table (read-only, no raw SQL allowed).
-        
+
         Required: project (string), table (string)
         Optional: select (array of strings, default ["*"]), where (array of conditions), order_by (array), limit (integer, max 100, default 20), offset (integer, default 0)
-        
+
         IMPORTANT: The 'project' parameter must be resolved from .ai/project.json in the business repository.
         Never hardcode or guess project identifiers.
-        
-        Example: {"project": "housekeep", "table": "users", "select": ["id", "name"], "where": [["status", "=", "active"]], "limit": 10}
+
+        Example: {"project": "demo_project", "table": "users", "select": ["id", "name"], "where": [["status", "=", "active"]], "limit": 10}
     MARKDOWN;
 
     /**
@@ -35,7 +41,7 @@ class DbSelectQuery extends Tool
     {
         return [
             'project' => $schema->string()
-                ->description('Project identifier (housekeep, nyw, or esign). REQUIRED: Must be provided.')
+                ->description('Project identifier configured in config/mcp_projects.php. REQUIRED: Must be provided.')
                 ->required(),
             'table' => $schema->string()
                 ->description('The name of the table to query')
@@ -44,6 +50,12 @@ class DbSelectQuery extends Tool
                 ->description('Array of column names to select. Example: ["id", "name", "email"] or ["*"] for all columns')
                 ->items($schema->string())
                 ->default(['*']),
+            'where' => $schema->array()
+                ->description('Array of conditions. Each condition is [column, value] or [column, operator, value]. Allowed operators: =, !=, >, <, >=, <=, like, <>, in, not in, is null, is not null')
+                ->items($schema->array()),
+            'order_by' => $schema->array()
+                ->description('Array of ordering clauses. Each clause is [column] or [column, "asc"|"desc"]')
+                ->items($schema->array()->items($schema->string())),
             'limit' => $schema->integer()
                 ->description('Maximum number of rows to return (max: 100, default: 20)')
                 ->default(20),
@@ -60,11 +72,12 @@ class DbSelectQuery extends Tool
     {
         try {
             // 解析项目并获取数据库连接
-            $project = $request->string('project', '');
+            $project = $request->string('project')->toString();
 
             // 如果 project 为空，返回友好的错误信息
             if (empty($project)) {
                 $availableProjects = DbConnectionResolver::getAvailableProjects();
+
                 return ErrorResponse::missingProject($availableProjects);
             }
 
@@ -79,21 +92,23 @@ class DbSelectQuery extends Tool
 
             if (str_contains($e->getMessage(), 'project_not_found')) {
                 $projectName = str_replace('project_not_found:', '', $e->getMessage());
+
                 return ErrorResponse::projectNotFound($projectName, $availableProjects);
             }
 
             return ErrorResponse::generic($e->getMessage(), 'Error');
         } catch (\Exception $e) {
             $availableProjects = DbConnectionResolver::getAvailableProjects();
-            return ErrorResponse::connectionFailed($request->string('project', 'unknown'), $e->getMessage());
+
+            return ErrorResponse::connectionFailed($request->string('project', 'unknown')->toString(), $e->getMessage());
         }
 
         // 获取参数
         $input = [
-            'table' => $request->string('table'),
-            'select' => $request->array('select', ['*']),
-            'where' => $request->array('where', []),
-            'order_by' => $request->array('order_by', []),
+            'table' => $request->string('table')->toString(),
+            'select' => $request->array('select') ?: ['*'],
+            'where' => $request->array('where'),
+            'order_by' => $request->array('order_by'),
             'limit' => $request->integer('limit', 20),
             'offset' => $request->integer('offset', 0),
         ];
@@ -102,21 +117,24 @@ class DbSelectQuery extends Tool
             // 安全验证
             $validationError = QueryGuard::validate($input, $connectionName);
             if ($validationError) {
+                $errorType = $validationError['type'] ?? null;
+
                 // 检查验证错误的类型
-                if ($validationError['type'] === 'table_not_found') {
+                if ($errorType === 'table_not_found') {
                     return ErrorResponse::tableNotFound($input['table'], $project);
                 }
-                if ($validationError['type'] === 'column_not_found') {
+                if ($errorType === 'column_not_found') {
                     return ErrorResponse::columnNotFound($validationError['column'], $input['table'], $project);
                 }
-                if ($validationError['type'] === 'invalid_operator') {
+                if ($errorType === 'invalid_operator') {
                     return ErrorResponse::invalidOperator($validationError['operator']);
                 }
-                if ($validationError['type'] === 'limit_exceeded') {
+                if ($errorType === 'limit_exceeded') {
                     return ErrorResponse::limitExceeded($validationError['provided_limit'], $validationError['max_limit']);
                 }
+
                 // 其他验证错误
-                return Response::json($validationError);
+                return JsonResponse::make($validationError);
             }
 
             // 构建查询
@@ -126,32 +144,8 @@ class DbSelectQuery extends Tool
             $select = $input['select'];
             $query->select($select);
 
-            // WHERE 条件
-            if (!empty($input['where'])) {
-                foreach ($input['where'] as $condition) {
-                    if (count($condition) === 2) {
-                        // [column, value] - 默认使用 = 操作符
-                        $query->where($condition[0], '=', $condition[1]);
-                    } elseif (count($condition) === 3) {
-                        // [column, operator, value]
-                        $query->where($condition[0], $condition[1], $condition[2]);
-                    }
-                }
-            }
-
-            // ORDER BY
-            if (!empty($input['order_by'])) {
-                foreach ($input['order_by'] as $order) {
-                    if (count($order) === 2) {
-                        $column = $order[0];
-                        $direction = strtolower($order[1]) === 'desc' ? 'desc' : 'asc';
-                        $query->orderBy($column, $direction);
-                    } elseif (count($order) === 1) {
-                        // 默认升序
-                        $query->orderBy($order[0], 'asc');
-                    }
-                }
-            }
+            $this->applyWhere($query, $input['where']);
+            $this->applyOrderBy($query, $input['order_by']);
 
             // LIMIT 和 OFFSET
             $limit = QueryGuard::getSafeLimit($input['limit']);
@@ -167,15 +161,7 @@ class DbSelectQuery extends Tool
 
             // 获取总数（用于分页）
             $totalQuery = DB::connection($connectionName)->table($input['table']);
-            if (!empty($input['where'])) {
-                foreach ($input['where'] as $condition) {
-                    if (count($condition) === 2) {
-                        $totalQuery->where($condition[0], '=', $condition[1]);
-                    } elseif (count($condition) === 3) {
-                        $totalQuery->where($condition[0], $condition[1], $condition[2]);
-                    }
-                }
-            }
+            $this->applyWhere($totalQuery, $input['where']);
             $total = $totalQuery->count();
 
             $result = [
@@ -191,12 +177,54 @@ class DbSelectQuery extends Tool
                 ],
             ];
 
-            return Response::json($result);
+            return JsonResponse::make($result);
         } catch (\Exception $e) {
             return ErrorResponse::generic(
-                "Failed to execute query on table '{$input['table']}': " . $e->getMessage(),
+                "Failed to execute query on table '{$input['table']}': ".$e->getMessage(),
                 'Database Error'
             );
+        }
+    }
+
+    /**
+     * 应用 WHERE 条件
+     *
+     * @param  array<int, mixed>  $conditions
+     */
+    private function applyWhere(Builder $query, array $conditions): void
+    {
+        foreach ($conditions as $condition) {
+            if (! is_array($condition)) {
+                continue;
+            }
+
+            if (count($condition) === 2) {
+                // [column, value] - 默认使用 = 操作符
+                $query->where($condition[0], '=', $condition[1]);
+            } elseif (count($condition) === 3) {
+                // [column, operator, value]
+                $query->where($condition[0], $condition[1], $condition[2]);
+            }
+        }
+    }
+
+    /**
+     * 应用 ORDER BY 条件
+     *
+     * @param  array<int, mixed>  $orders
+     */
+    private function applyOrderBy(Builder $query, array $orders): void
+    {
+        foreach ($orders as $order) {
+            if (! is_array($order) || empty($order) || ! is_string($order[0])) {
+                continue;
+            }
+
+            $direction = isset($order[1]) && is_string($order[1]) && strtolower($order[1]) === 'desc'
+                ? 'desc'
+                : 'asc';
+
+            $query->orderBy($order[0], $direction);
         }
     }
 }
